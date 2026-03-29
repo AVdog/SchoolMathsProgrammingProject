@@ -4,7 +4,8 @@ import os
 from PyQt6.QtWidgets import (
     QApplication, QMainWindow, QLabel, QFrame,
     QPushButton, QHBoxLayout, QWidget, QFileDialog,
-    QSlider, QGridLayout, QGroupBox, QDoubleSpinBox, QMessageBox
+    QSlider, QGridLayout, QGroupBox, QDoubleSpinBox, QMessageBox,
+    QVBoxLayout, QTextEdit, QScrollArea, QDialog
 )
 from PyQt6.QtGui import (
     QPainter, QColor, QPen, QImage, QPixmap, QCursor, QFont,
@@ -17,32 +18,37 @@ from PyQt6.QtCore import (
 class Mand(QMainWindow):
     def __init__(self):
         super().__init__()
-        # Немного увеличенные размеры для лучшего отображения
         self.setFixedSize(850, 620)
         self.setWindowTitle(
-            "🌌 Fractal Explorer: Множества Мандельброта и Жюлиа")
-        self.setFont(QFont("Segoe UI", 10))  # Современный шрифт по умолчанию
+            "Fractal Explorer")
 
-        # Флаг для защиты от повторного запуска рендеринга
+        # === ШРИФТ NERD FONT ДЛЯ ВСЕГО ПРИЛОЖЕНИЯ ===
+        nerd_fonts = ["JetBrains Mono Nerd Font",
+                      "JetBrains Mono", "Consolas", "Monospace"]
+        selected_font = None
+        for font_name in nerd_fonts:
+            test_font = QFont(font_name, 10)
+            if test_font.exactMatch() or font_name == "Monospace":
+                selected_font = test_font
+                break
+        if selected_font:
+            self.setFont(selected_font)
+
         self.is_rendering = False
+        self.current_fractal = "mandelbrot"
 
-        # Текущий тип фрактала
-        self.current_fractal = "mandelbrot"  # mandelbrot, julia, burning_ship
-
-        # Параметры для фракталов
-        # Исходные параметры для Жюлиа
         self.julia_c_default = complex(-0.7, 0.27)
         self.julia_c = complex(self.julia_c_default.real,
                                self.julia_c_default.imag)
 
-        # Исходные параметры множества
         self.initial_params = {
             "mandelbrot": (-2.0, -1.0, 1.0, 1.0),
             "julia": (-1.5, -1.5, 1.5, 1.5),
-            "burning_ship": (-1.8, -0.05, -1.7, 0.05)
+            "burning_ship": (-1.8, -0.05, -1.7, 0.05),
+            "tricorn": (-1.8, -1.2, 1.8, 1.2),
+            "newton": (-1.5, -1.5, 1.5, 1.5)
         }
 
-        # Настройки рендеринга
         self.max_iteration = 255
         self.palette = [
             (
@@ -51,34 +57,29 @@ class Mand(QMainWindow):
                 int(255 * math.sin(i / 30.0 + 1.7) ** 2)
             ) for i in range(self.max_iteration - 1)
         ]
-        self.palette.append((0, 0, 0))  # Чёрный для точек внутри множества
+        self.palette.append((0, 0, 0))
 
-        # Создание изображения
         self.image = QLabel(self)
         self.image.move(0, 0)
-        self.image.resize(850, 500)  # Увеличенная область отрисовки
+        self.image.resize(850, 500)
 
-        # История изображений с ограничением памяти
         self.cache_limit = 10
         self.images = [{
             'params': self.initial_params[self.current_fractal],
             'image': QImage(850, 500, QImage.Format.Format_ARGB32_Premultiplied)
         }]
 
-        # Таймер для построчного рендеринга
         self.mand_timer = QTimer(self)
         self.mand_timer.setInterval(10)
         self.mand_timer.timeout.connect(self.build_mand_line)
 
-        # Таймер для debounce ползунков Жюлиа
         self.julia_timer = QTimer(self)
         self.julia_timer.setSingleShot(True)
         self.julia_timer.setInterval(300)
         self.julia_timer.timeout.connect(self.redraw_julia)
 
-        # Рамка выделения (в исходной позиции 0,0)
         self.frame = QFrame(self)
-        self.frame.setGeometry(0, 0, 150, 100)  # Увеличенная рамка
+        self.frame.setGeometry(0, 0, 150, 100)
         self.frame.setFrameShape(QFrame.Shape.Box)
         self.frame.setLineWidth(3)
         self.frame.setStyleSheet("""
@@ -92,15 +93,10 @@ class Mand(QMainWindow):
         self.installEventFilter(self)
         self.mouse_pos = None
 
-        # Создание интерфейса
         self.create_ui()
-
-        # Запуск начальной отрисовки
         self.start_build_mand()
 
     def create_ui(self):
-        """Создание всего интерфейса с современным дизайном"""
-        # Стили для всего приложения
         app_stylesheet = """
             QMainWindow {
                 background-color: #1e1e2e;
@@ -149,7 +145,6 @@ class Mand(QMainWindow):
         """
         self.setStyleSheet(app_stylesheet)
 
-        # Панель с кнопками
         button_widget = QWidget(self)
         button_widget.setGeometry(0, 500, 850, 60)
         button_widget.setStyleSheet("""
@@ -160,10 +155,9 @@ class Mand(QMainWindow):
         """)
 
         layout = QHBoxLayout(button_widget)
-        layout.setContentsMargins(20, 10, 20, 10)
-        layout.setSpacing(15)
+        layout.setContentsMargins(10, 10, 10, 10)
+        layout.setSpacing(10)
 
-        # Создание кнопок с единым стилем
         btn_style = """
             QPushButton {
                 background: qlineargradient(x1:0, y1:0, x2:0, y2:1,
@@ -173,7 +167,7 @@ class Mand(QMainWindow):
                 color: #cdd6f4;
                 font-weight: bold;
                 padding: 5px;
-                min-width: 110px;
+                min-width: 100px;
                 min-height: 35px;
             }
             QPushButton:hover {
@@ -185,41 +179,49 @@ class Mand(QMainWindow):
                 background: #242434;
                 border: 2px solid #f38ba8;
             }
-            QPushButton:disabled {
-                border: 2px solid #585b70;
-                color: #6c7086;
-            }
         """
 
-        btn_mandelbrot = QPushButton("🌀 Мандельброт")
+        btn_mandelbrot = QPushButton("Мандельброт")
         btn_mandelbrot.setStyleSheet(btn_style)
         btn_mandelbrot.clicked.connect(
             lambda: self.switch_fractal("mandelbrot"))
 
-        btn_julia = QPushButton("🐰 Жюлиа")
+        btn_julia = QPushButton("Жюлиа")
         btn_julia.setStyleSheet(btn_style)
         btn_julia.clicked.connect(lambda: self.switch_fractal("julia"))
 
-        btn_burning = QPushButton("🚢 Burning Ship")
+        btn_burning = QPushButton("Burning Ship")
         btn_burning.setStyleSheet(btn_style)
         btn_burning.clicked.connect(
             lambda: self.switch_fractal("burning_ship"))
 
-        btn_save = QPushButton("💾 Сохранить")
+        btn_tricorn = QPushButton("Трикорн")
+        btn_tricorn.setStyleSheet(btn_style)
+        btn_tricorn.clicked.connect(lambda: self.switch_fractal("tricorn"))
+
+        btn_newton = QPushButton("Ньютон")
+        btn_newton.setStyleSheet(btn_style)
+        btn_newton.clicked.connect(lambda: self.switch_fractal("newton"))
+
+        btn_save = QPushButton("💾Сохранить")
         btn_save.setStyleSheet(btn_style)
         btn_save.clicked.connect(self.save_image)
+
+        btn_math = QPushButton("📖Справка")
+        btn_math.setStyleSheet(btn_style)
+        btn_math.clicked.connect(self.show_math_info)
 
         layout.addWidget(btn_mandelbrot)
         layout.addWidget(btn_julia)
         layout.addWidget(btn_burning)
+        layout.addWidget(btn_tricorn)
+        layout.addWidget(btn_newton)
         layout.addWidget(btn_save)
+        layout.addWidget(btn_math)
 
-        # Панель управления для Жюлиа
-        self.julia_panel = QGroupBox("🎛️ Параметры множества Жюлиа", self)
+        self.julia_panel = QGroupBox("Параметры множества Жюлиа", self)
         self.julia_panel.setGeometry(0, 560, 850, 60)
-        self.julia_panel.setFont(QFont("Segoe UI", 10, QFont.Weight.Bold))
 
-        # Стиль для панели Жюлиа
         julia_panel_style = """
             QGroupBox {
                 border: 2px solid #f9e2af;
@@ -242,7 +244,6 @@ class Mand(QMainWindow):
         julia_layout.setContentsMargins(15, 5, 15, 5)
         julia_layout.setSpacing(10)
 
-        # Ползунки для Re(c) и Im(c)
         self.slider_re = QSlider(Qt.Orientation.Horizontal)
         self.slider_re.setRange(-150, 150)
         self.slider_re.setValue(int(self.julia_c.real * 100))
@@ -285,7 +286,6 @@ class Mand(QMainWindow):
         """)
         self.slider_im.valueChanged.connect(self.on_julia_slider_changed)
 
-        # Числовые поля для точного ввода - УВЕЛИЧЕНЫ РАЗМЕРЫ
         spin_style = """
             QDoubleSpinBox {
                 border: 2px solid #89b4fa;
@@ -296,7 +296,7 @@ class Mand(QMainWindow):
                 font-weight: bold;
                 font-size: 11px;
                 selection-background-color: #74c7ec;
-                min-width: 100px;  /* Увеличена ширина */
+                min-width: 100px;
                 max-width: 100px;
             }
             QDoubleSpinBox:focus {
@@ -318,8 +318,7 @@ class Mand(QMainWindow):
         self.spin_im.setStyleSheet(spin_style)
         self.spin_im.valueChanged.connect(self.on_julia_spin_changed)
 
-        # Кнопка сброса параметров
-        btn_reset = QPushButton("🔄 Сбросить")
+        btn_reset = QPushButton("🔄Сбросить")
         btn_reset.setStyleSheet("""
             QPushButton {
                 background: qlineargradient(x1:0, y1:0, x2:0, y2:1,
@@ -344,7 +343,6 @@ class Mand(QMainWindow):
         """)
         btn_reset.clicked.connect(self.reset_julia_params)
 
-        # Расположение элементов
         julia_layout.addWidget(QLabel("Re(c):"), 0, 0,
                                alignment=Qt.AlignmentFlag.AlignRight)
         julia_layout.addWidget(self.slider_re, 0, 1)
@@ -357,109 +355,235 @@ class Mand(QMainWindow):
         julia_layout.addWidget(btn_reset, 0, 3, 2, 1,
                                alignment=Qt.AlignmentFlag.AlignCenter)
 
-        # Скрываем панель по умолчанию
         self.julia_panel.setVisible(False)
 
+    def show_math_info(self):
+        """Окно с подробной математической информацией"""
+        print("✅Кнопка нажата! Открываем математику...")
+
+        # === СОЗДАЁМ ОТДЕЛЬНОЕ ОКНО (QDialog) ===
+        self.math_dialog = QDialog(self)
+        self.math_dialog.setWindowTitle(
+            "📐Математика фракталов – Подробный справочник")
+        self.math_dialog.setFixedSize(750, 700)
+        self.math_dialog.setWindowModality(Qt.WindowModality.ApplicationModal)
+
+        # === ШРИФТ NERD FONT ===
+        nerd_fonts = ["JetBrains Mono Nerd Font",
+                      "JetBrains Mono", "Consolas", "Monospace"]
+        for font_name in nerd_fonts:
+            test_font = QFont(font_name, 10)
+            if test_font.exactMatch() or font_name == "Monospace":
+                self.math_dialog.setFont(test_font)
+                break
+
+        # === ГЛАВНЫЙ LAYOUT ===
+        main_layout = QVBoxLayout(self.math_dialog)
+        main_layout.setContentsMargins(15, 15, 15, 15)
+        main_layout.setSpacing(15)
+
+        # === СКРОЛЛ С ТЕКСТОМ ===
+        scroll = QScrollArea()
+        scroll.setWidgetResizable(True)
+        scroll.setHorizontalScrollBarPolicy(
+            Qt.ScrollBarPolicy.ScrollBarAsNeeded)
+        scroll.setVerticalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAsNeeded)
+        scroll.setStyleSheet("""
+            QScrollArea {
+                background-color: #1e1e2e;
+                border: 1px solid #89b4fa;
+                border-radius: 8px;
+            }
+        """)
+
+        content = QWidget()
+        content.setStyleSheet("background-color: #1e1e2e;")
+        content_layout = QVBoxLayout(content)
+        content_layout.setContentsMargins(20, 20, 20, 20)
+        content_layout.setSpacing(20)
+
+        # === СТИЛИ ДЛЯ ТЕКСТА ===
+        text_style = "color: #cdd6f4; font-size: 11px; line-height: 1.7;"
+        formula_style = "color: #a6e3a1; background-color: #313244; padding: 10px; border-radius: 5px; font-family: monospace; margin: 8px 0;"
+        highlight_style = "color: #fab387; font-weight: bold;"
+
+        # === HTML КОНТЕНТ ===
+        html_content = f"""
+        <h1 style="color: #cba6f7; text-align: center; margin-bottom: 25px; font-size: 20px;">📚 Полная теория фракталов</h1>
+        
+        <div style="border: 2px solid #89b4fa; border-radius: 10px; padding: 15px; background-color: #242434; margin-bottom: 15px;">
+            <h2 style="color: #89b4fa; margin-top: 0; margin-bottom: 10px;">1. Комплексная плоскость</h2>
+            <p style="{text_style}">Комплексное число: <span style="{highlight_style}">z = x + i·y</span>, где i² = -1</p>
+            <p style="{text_style}"><b>Модуль:</b> |z| = √(x² + y²) — расстояние от начала координат</p>
+            <p style="{text_style}"><b>Сопряжение:</b> conj(z) = x - i·y — отражение относительно оси X</p>
+        </div>
+        
+        <div style="border: 2px solid #f9e2af; border-radius: 10px; padding: 15px; background-color: #242434; margin-bottom: 15px;">
+            <h2 style="color: #f9e2af; margin-top: 0; margin-bottom: 10px;">2.  Палитра (sin²)</h2>
+            <p style="{formula_style}">R = 255 · sin²(i/30 + 0.5)<br>G = 255 · sin²(i/30 + 1.0)<br>B = 255 · sin²(i/30 + 1.7)</p>
+            <p style="{text_style}"><b>i</b> — итерация, <b>/30</b> — частота, <b>+0.5/1.0/1.7</b> — сдвиг фазы для R/G/B</p>
+            <p style="{text_style}">Квадрат синуса даёт значения 0-1, умножение на 255 — диапазон цвета</p>
+        </div>
+        
+        <div style="border: 2px solid #a6e3a1; border-radius: 10px; padding: 15px; background-color: #242434; margin-bottom: 15px;">
+            <h2 style="color: #a6e3a1; margin-top: 0; margin-bottom: 10px;">3. Мандельброт 🌀</h2>
+            <p style="{formula_style}">zₙ₊₁ = zₙ² + c, где z₀ = 0</p>
+            <p style="{text_style}"><b>c</b> — координата пикселя. Если |z| > 2 — точка "убежала" (цветная)</p>
+            <p style="{text_style}">Если после max_iterations |z| ≤ 2 — точка внутри (чёрная)</p>
+        </div>
+        
+        <div style="border: 2px solid #74c7ec; border-radius: 10px; padding: 15px; background-color: #242434; margin-bottom: 15px;">
+            <h2 style="color: #74c7ec; margin-top: 0; margin-bottom: 10px;">4. Жюлиа 🐰</h2>
+            <p style="{formula_style}">zₙ₊₁ = zₙ² + c, где c — фиксировано</p>
+            <p style="{text_style}"><b>z₀</b> — координата пикселя, <b>c</b> — задаётся ползунками</p>
+            <p style="{text_style}">Если c внутри Мандельброта → Жюлиа связное</p>
+        </div>
+        
+        <div style="border: 2px solid #f38ba8; border-radius: 10px; padding: 15px; background-color: #242434; margin-bottom: 15px;">
+            <h2 style="color: #f38ba8; margin-top: 0; margin-bottom: 10px;">5. Burning Ship 🚢</h2>
+            <p style="{formula_style}">zₙ₊₁ = (|Re(zₙ)| + i·|Im(zₙ)|)² + c</p>
+            <p style="{text_style}">Модуль перед возведением создаёт симметрию и "корабельные" формы</p>
+        </div>
+        
+        <div style="border: 2px solid #fab387; border-radius: 10px; padding: 15px; background-color: #242434; margin-bottom: 15px;">
+            <h2 style="color: #fab387; margin-top: 0; margin-bottom: 10px;">6. Трикорн 🔱</h2>
+            <p style="{formula_style}">zₙ₊₁ = conj(zₙ)² + c</p>
+            <p style="{text_style}">Сопряжение создаёт трёхлучевую симметрию</p>
+        </div>
+        
+        <div style="border: 2px solid #94e2d5; border-radius: 10px; padding: 15px; background-color: #242434; margin-bottom: 15px;">
+            <h2 style="color: #94e2d5; margin-top: 0; margin-bottom: 10px;">7. Ньютон 📐</h2>
+            <p style="{formula_style}">zₙ₊₁ = zₙ - (zₙ³ - 1) / (3·zₙ²)</p>
+            <p style="{text_style}">Метод Ньютона для поиска корней z³ - 1 = 0</p>
+            <p style="{text_style}">Цвет показывает, к какому из 3 корней сошлась итерация</p>
+        </div>
+        
+        <div style="border: 2px solid #cba6f7; border-radius: 10px; padding: 15px; background-color: #242434; margin-bottom: 15px;">
+            <h2 style="color: #cba6f7; margin-top: 0; margin-bottom: 10px;">8. Навигация</h2>
+            <ul style="{text_style}">
+                <li><span style="{highlight_style}">ЛКМ + drag</span> — переместить рамку</li>
+                <li><span style="{highlight_style}">Двойной ЛКМ</span> — приблизить по рамке</li>
+                <li><span style="{highlight_style}">Двойной ПКМ</span> — вернуться назад</li>
+            </ul>
+        </div>
+        
+        <p style="text-align: center; color: #6c7086; margin-top: 20px; font-size: 10px;">
+            Fractal Explorer © 2024
+        </p>
+        """
+
+        text = QTextEdit()
+        text.setReadOnly(True)
+        text.setHtml(html_content)
+        text.setStyleSheet("""
+            QTextEdit {
+                background-color: #1a1a2e;
+                color: #cdd6f4;
+                border: none;
+                padding: 10px;
+                font-size: 11px;
+                line-height: 1.7;
+            }
+        """)
+
+        content_layout.addWidget(text)
+        scroll.setWidget(content)
+        main_layout.addWidget(scroll, stretch=1)
+
+        # === КНОПКА ЗАКРЫТИЯ (ОТДЕЛЬНО ВНИЗУ) ===
+        btn_close = QPushButton("Закрыть")
+        btn_close.setFixedHeight(45)
+        btn_close.setStyleSheet("""
+            QPushButton {
+                background: qlineargradient(x1:0, y1:0, x2:0, y2:1,
+                    stop:0 #313244, stop:1 #1e1e2e);
+                border: 2px solid #89b4fa;
+                border-radius: 8px;
+                color: #cdd6f4;
+                font-weight: bold;
+                font-size: 13px;
+            }
+            QPushButton:hover {
+                border: 2px solid #cba6f7;
+                background: qlineargradient(x1:0, y1:0, x2:0, y2:1,
+                    stop:0 #45475a, stop:1 #313244);
+            }
+            QPushButton:pressed {
+                background: #242434;
+                border: 2px solid #f38ba8;
+            }
+        """)
+        btn_close.clicked.connect(self.math_dialog.close)
+        main_layout.addWidget(btn_close)
+
+        # === ПОКАЗЫВАЕМ ОКНО ===
+        self.math_dialog.show()
+        self.math_dialog.raise_()
+        self.math_dialog.activateWindow()
+
     def reset_julia_params(self):
-        """Сброс параметров Жюлиа к исходным значениям"""
         self.julia_c = complex(self.julia_c_default.real,
                                self.julia_c_default.imag)
         self.slider_re.setValue(int(self.julia_c.real * 100))
         self.slider_im.setValue(int(self.julia_c.imag * 100))
         self.spin_re.setValue(self.julia_c.real)
         self.spin_im.setValue(self.julia_c.imag)
-
-        # Принудительная перерисовка
         if self.current_fractal == "julia":
             self.redraw_julia()
 
     def on_julia_slider_changed(self):
-        """Обработчик изменения ползунков Жюлиа"""
         self.spin_re.setValue(self.slider_re.value() / 100.0)
         self.spin_im.setValue(self.slider_im.value() / 100.0)
         self.update_julia_c()
-
-        # Запускаем debounce-таймер
         self.julia_timer.stop()
         self.julia_timer.start()
 
     def on_julia_spin_changed(self):
-        """Обработчик изменения числовых полей Жюлиа"""
         self.slider_re.setValue(int(self.spin_re.value() * 100))
         self.slider_im.setValue(int(self.spin_im.value() * 100))
         self.update_julia_c()
-
-        # Запускаем debounce-таймер
         self.julia_timer.stop()
         self.julia_timer.start()
 
     def update_julia_c(self):
-        """Обновление параметра c для множества Жюлиа"""
         self.julia_c = complex(self.spin_re.value(), self.spin_im.value())
 
     def redraw_julia(self):
-        """Перерисовка множества Жюлиа после изменения параметра"""
         if self.current_fractal != "julia" or self.is_rendering:
             return
-
-        # Останавливаем текущую отрисовку
         self.mand_timer.stop()
-
-        # Создаём новое изображение с текущими параметрами
         new_image = QImage(850, 500, QImage.Format.Format_ARGB32_Premultiplied)
         self.images = [{
             'params': self.images[-1]['params'],
             'image': new_image
         }]
-
-        # Запускаем отрисовку
         self.start_build_mand()
 
     def switch_fractal(self, fractal_type):
-        """Переключение типа фрактала с защитой от многократного нажатия"""
         if self.is_rendering or self.current_fractal == fractal_type:
             return
-
         self.current_fractal = fractal_type
-
-        # Показываем/скрываем панель управления Жюлиа
         self.julia_panel.setVisible(fractal_type == "julia")
-
-        # Останавливаем текущий рендеринг
         self.mand_timer.stop()
-
-        # Сбрасываем историю
         self.images = [{
             'params': self.initial_params[fractal_type],
             'image': QImage(850, 500, QImage.Format.Format_ARGB32_Premultiplied)
         }]
-
-        # Возвращаем рамку в исходное положение
         self.frame.move(0, 0)
         self.frame.hide()
         self.start_build_mand()
 
     def save_image(self):
-        """Сохранение текущего изображения с улучшенной обработкой ошибок"""
         if not self.images or self.is_rendering:
             return
-
-        # Предлагаем сохранить в домашнюю директорию пользователя
         default_path = os.path.expanduser(
             f"~/fractal_{self.current_fractal}.png")
-
         filename, selected_filter = QFileDialog.getSaveFileName(
-            self,
-            "Сохранить изображение",
-            default_path,
-            "PNG Files (*.png);;JPEG Files (*.jpg *.jpeg);;BMP Files (*.bmp)"
-        )
-
+            self, "Сохранить изображение", default_path,
+            "PNG Files (*.png);;JPEG Files (*.jpg *.jpeg);;BMP Files (*.bmp)")
         if not filename:
-            return  # Пользователь отменил сохранение
-
+            return
         try:
-            # Добавляем расширение, если его нет
             if not filename.lower().endswith(('.png', '.jpg', '.jpeg', '.bmp')):
                 if "PNG" in selected_filter:
                     filename += ".png"
@@ -467,59 +591,41 @@ class Mand(QMainWindow):
                     filename += ".jpg"
                 else:
                     filename += ".bmp"
-
-            # Создаём копию изображения для сохранения
             save_image = self.images[-1]['image'].copy()
-
-            # Добавляем текст с названием фрактала
             if not save_image.isNull():
                 painter = QPainter(save_image)
-                # Задний фон для текста
                 painter.setPen(QColor(0, 0, 0, 180))
                 painter.setBrush(QColor(0, 0, 0, 180))
                 painter.drawRect(5, 5, 380, 50)
-
                 painter.setFont(QFont("Segoe UI", 12, QFont.Weight.Bold))
                 painter.setPen(QColor(255, 255, 255))
                 painter.drawText(15, 30, f"Фрактал: {self.current_fractal}")
-
                 if self.current_fractal == "julia":
                     painter.setFont(QFont("Segoe UI", 10))
                     painter.drawText(
-                        15, 55, f"Параметр c = {self.julia_c.real:.3f} + {self.julia_c.imag:.3f}i")
-
+                        15, 55, f"c = {self.julia_c.real:.3f} + {self.julia_c.imag:.3f}i")
                 painter.end()
-
-            # Пытаемся сохранить изображение
             success = save_image.save(filename)
-
             if success:
                 QMessageBox.information(
                     self, "Успешно", f"Изображение сохранено:\n{filename}")
-                # Копируем путь в буфер обмена
                 QApplication.clipboard().setText(filename)
             else:
-                error_msg = f"Не удалось сохранить изображение:\n{filename}\n\n"
-                error_msg += "Попробуйте другой формат файла или другую директорию."
-                QMessageBox.warning(self, "Ошибка сохранения", error_msg)
-
+                QMessageBox.warning(self, "Ошибка сохранения",
+                                    f"Не удалось сохранить:\n{filename}")
         except Exception as e:
-            error_msg = f"Произошла ошибка при сохранении:\n{str(e)}\n\n"
-            error_msg += "Попробуйте сохранить в другую директорию или с другим именем файла."
-            QMessageBox.critical(self, "Критическая ошибка", error_msg)
+            QMessageBox.critical(
+                self, "Критическая ошибка", f"Ошибка: {str(e)}")
 
     def start_build_mand(self):
-        """Подготовка к отрисовке с защитой от повторного запуска"""
         if self.is_rendering:
             return
-
         self.is_rendering = True
         self.frame.hide()
         self.image_generator = self.mand_color()
         self.mand_timer.start()
 
     def build_mand_line(self):
-        """Построчная отрисовка с обновлением"""
         try:
             next(self.image_generator)
             if not self.is_rendering:
@@ -528,7 +634,7 @@ class Mand(QMainWindow):
         except StopIteration:
             self.mand_timer.stop()
             self.is_rendering = False
-            self.frame.move(0, 0)  # Возврат рамки в исходную позицию
+            self.frame.move(0, 0)
             self.frame.show()
         except Exception as e:
             self.mand_timer.stop()
@@ -538,7 +644,6 @@ class Mand(QMainWindow):
             self.frame.show()
 
     def mand_color(self):
-        """Генератор для отрисовки по строкам"""
         painter = QPainter()
         painter.begin(self.images[-1]['image'])
         xa, ya, xb, yb = self.images[-1]['params']
@@ -549,7 +654,6 @@ class Mand(QMainWindow):
             for x in range(img_w):
                 zx = x * (xb - xa) / img_w + xa
 
-                # Выбор формулы в зависимости от типа фрактала
                 if self.current_fractal == "mandelbrot":
                     c = complex(zx, zy)
                     z = 0j
@@ -559,18 +663,41 @@ class Mand(QMainWindow):
                 elif self.current_fractal == "burning_ship":
                     c = complex(zx, zy)
                     z = 0j
+                elif self.current_fractal == "tricorn":
+                    c = complex(zx, zy)
+                    z = 0j
+                elif self.current_fractal == "newton":
+                    z = complex(zx, zy)
+                    for cnt in range(self.max_iteration):
+                        f = z**3 - 1
+                        f_prime = 3*z**2
+                        if abs(f_prime) < 1e-10:
+                            break
+                        z_new = z - f / f_prime
+                        if abs(z_new - z) < 1e-6:
+                            break
+                        z = z_new
+                    else:
+                        cnt = self.max_iteration - 1
+                    angle = math.atan2(z.imag, z.real)
+                    cnt = int((angle + math.pi) / (2*math.pi)
+                              * (self.max_iteration-1))
+                    cnt = max(0, min(cnt, self.max_iteration-1))
+                    color_idx = cnt
+                    pen = QPen(QColor(*self.palette[color_idx]), 1)
+                    painter.setPen(pen)
+                    painter.drawPoint(QPoint(x, y))
+                    continue
 
                 for cnt in range(self.max_iteration):
                     if abs(z) > 2.0:
                         break
-
-                    # Специфическая обработка для Burning Ship
                     if self.current_fractal == "burning_ship":
                         z = complex(abs(z.real), abs(z.imag))
-
+                    elif self.current_fractal == "tricorn":
+                        z = z.conjugate()
                     z = z * z + c
 
-                # Защита от выхода за пределы палитры
                 color_idx = cnt if cnt < self.max_iteration else self.max_iteration - 1
                 pen = QPen(QColor(*self.palette[color_idx]), 1)
                 painter.setPen(pen)
@@ -579,9 +706,7 @@ class Mand(QMainWindow):
         painter.end()
 
     def eventFilter(self, obj, event):
-        """Обработка событий мыши с защитой от рендеринга"""
         if self.is_rendering:
-            # Игнорируем события во время рендеринга
             if event.type() in [QEvent.Type.MouseButtonDblClick,
                                 QEvent.Type.MouseButtonPress,
                                 QEvent.Type.MouseMove]:
@@ -589,31 +714,22 @@ class Mand(QMainWindow):
 
         if event.type() == QEvent.Type.MouseButtonDblClick:
             if event.button() == Qt.MouseButton.LeftButton:
-                # Защита от слишком маленькой рамки
                 if self.frame.width() < 30 or self.frame.height() < 30:
                     return False
-
-                # Расчёт координат для приближения
                 old_xa, old_ya, old_xb, old_yb = self.images[-1]['params']
                 new_xa = old_xa + self.frame.x() * (old_xb - old_xa) / 850
                 new_ya = old_ya + self.frame.y() * (old_yb - old_ya) / 500
                 new_xb = new_xa + self.frame.width() * (old_xb - old_xa) / 850
                 new_yb = new_ya + self.frame.height() * (old_yb - old_ya) / 500
-
-                # Создание нового изображения
                 new_image = QImage(
                     850, 500, QImage.Format.Format_ARGB32_Premultiplied)
                 self.images.append(
                     {'params': (new_xa, new_ya, new_xb, new_yb), 'image': new_image})
-
                 if len(self.images) > self.cache_limit:
                     self.images.pop(0)
-
                 self.start_build_mand()
                 return True
-
             elif event.button() == Qt.MouseButton.RightButton:
-                # Возврат на уровень назад
                 if len(self.images) > 1:
                     self.images.pop()
                     self.image.setPixmap(
@@ -631,13 +747,10 @@ class Mand(QMainWindow):
             if self.mouse_pos:
                 current_pos = event.position()
                 delta = current_pos - self.mouse_pos
-
-                # Ограничение рамки в пределах изображения
                 new_x = max(0, min(self.frame.x() + int(delta.x()),
                             850 - self.frame.width()))
                 new_y = max(0, min(self.frame.y() + int(delta.y()),
                             500 - self.frame.height()))
-
                 self.frame.move(new_x, new_y)
                 self.mouse_pos = current_pos
                 return True
@@ -655,18 +768,14 @@ def except_hook(cls, exception, traceback):
 
 if __name__ == "__main__":
     app = QApplication(sys.argv)
+    sys.excepthook = except_hook
 
-    # Установка глобального шрифта
-    app.setFont(QFont("Segoe UI", 10))
-
-    # Настройка путей для сохранения
     if not os.path.exists(os.path.expanduser("~/fractals")):
         try:
             os.makedirs(os.path.expanduser("~/fractals"))
         except Exception:
             pass
 
-    # Стиль для диалогов
     app.setStyleSheet("""
         QFileDialog {
             background-color: #1e1e2e;
